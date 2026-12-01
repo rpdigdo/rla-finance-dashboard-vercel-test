@@ -296,6 +296,22 @@ function computeDashboard(values, year, month, codeMap, period) {
   }
   const debt = { rpd: debtRpd, la: debtLa, keluarga: debtFam };
 
+  // Sisa Tabungan kumulatif (Boss 2026-12-01): total Pemasukan -
+  // Pengeluaran dari awal data sampai akhir periode yang dibuka,
+  // bukan hanya periode itu — jadi saldonya nyambung antar bulan
+  // (Desember sudah termasuk sisa bulan-bulan sebelumnya).
+  // key berupa tanggal ISO, jadi perbandingan string = perbandingan tanggal.
+  const periodEndKey = period === 'year'
+    ? fmtDateKey(year, 12, 31)
+    : fmtDateKey(year, month, daysInMonth(year, month));
+  let cumMasuk = 0, cumKeluar = 0;
+  for (const r of rows) {
+    if (r.key > periodEndKey) continue;
+    if (r.type === 'Pemasukan') cumMasuk += r.amount;
+    else if (r.type === 'Pengeluaran') cumKeluar += r.amount;
+  }
+  const sisaTotal = cumMasuk - cumKeluar;
+
   if (period === 'year') {
     const cur = rows.filter((r) => r.y === year);
     const prv = rows.filter((r) => r.y === year - 1);
@@ -351,7 +367,8 @@ function computeDashboard(values, year, month, codeMap, period) {
     return {
       ok: true, period: 'year',
       year: { year, label: String(year) },
-      kpi: { masuk: masukY, keluar: keluarY, selisih: masukY - keluarY, n: cur.length },
+      kpi: { masuk: masukY, keluar: keluarY, selisih: masukY - keluarY, n: cur.length,
+        sisa_total: sisaTotal, cum_masuk: cumMasuk, cum_keluar: cumKeluar },
       categories: categoriesY,
       trend: { labels: trendLabelsY, values: trendValuesY, avg: trendAvgY },
       insights: insightsY,
@@ -437,7 +454,8 @@ function computeDashboard(values, year, month, codeMap, period) {
   return {
     ok: true, period: 'month',
     month: { year, month, label: MONTHS_ID[month - 1] + ' ' + year },
-    kpi: { masuk, keluar, selisih: masuk - keluar, n: cur.length },
+    kpi: { masuk, keluar, selisih: masuk - keluar, n: cur.length,
+      sisa_total: sisaTotal, cum_masuk: cumMasuk, cum_keluar: cumKeluar },
     categories,
     trend: { labels: trendLabels, values: trendValues, avg: trendAvg },
     insights,
