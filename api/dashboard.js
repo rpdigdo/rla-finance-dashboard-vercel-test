@@ -300,13 +300,16 @@ function computeDashboard(values, year, month, codeMap, period) {
   // Pengeluaran dari awal data sampai akhir periode yang dibuka,
   // bukan hanya periode itu — jadi saldonya nyambung antar bulan
   // (Desember sudah termasuk sisa bulan-bulan sebelumnya).
+  // LIVE PER NOVEMBER (Boss 2026-12-01): data Oktober (trial)
+  // TIDAK masuk hitungan — kumulatif mulai 1 Nov 2026.
   // key berupa tanggal ISO, jadi perbandingan string = perbandingan tanggal.
+  const LIVE_START_KEY = '2026-11-01';
   const periodEndKey = period === 'year'
     ? fmtDateKey(year, 12, 31)
     : fmtDateKey(year, month, daysInMonth(year, month));
   let cumMasuk = 0, cumKeluar = 0;
   for (const r of rows) {
-    if (r.key > periodEndKey) continue;
+    if (r.key < LIVE_START_KEY || r.key > periodEndKey) continue;
     if (r.type === 'Pemasukan') cumMasuk += r.amount;
     else if (r.type === 'Pengeluaran') cumKeluar += r.amount;
   }
