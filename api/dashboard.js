@@ -22,8 +22,8 @@ import { createHmac, createSign } from 'node:crypto';
 
 const ORIGIN = 'https://rpdigdo.github.io';
 
-const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-  'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function corsHeaders() {
   return {
@@ -269,7 +269,7 @@ async function fetchGoldPrice(env) {
     return {
       price: Math.round(usdPerOz / 31.1034768 * idrPerUsd),
       date: fxDate || new Date().toISOString().slice(0, 10),
-      source: 'Spot (kurs ECB)',
+      source: 'Spot (ECB rate)',
     };
   }
   const fx2 = await fetchJson(
