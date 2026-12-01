@@ -8,6 +8,9 @@
 //   Vercel:  POST https://<project>.vercel.app/api/dashboard
 // Request:  POST /api/dashboard, body { initData, year, month, period }
 //   period 'month' (default) or 'year'.
+//   body.q (opsional, string): bila diisi, kembalikan hasil pencarian
+//   SAJA { ok:true, search:{ keyword, total, results:[...] } } —
+//   respons normal tanpa q tidak berubah bentuknya.
 // Responses: OPTIONS 204 + CORS; non-POST 405 {ok:false,error:'method'};
 //   invalid initData 401 {ok:false,error:'unauthorized'};
 //   bad year/month 400 {ok:false,error:'bad_month'};
@@ -146,6 +149,86 @@ function parseGramsText(s) {
   if (!m) return null;
   const g = parseFloat(m[1]);
   return Number.isFinite(g) ? g : null;
+}
+
+// Pencarian transaksi (Boss 2026-12-01): by keyword, by relevance.
+// Aturan cocok SAMA dengan bot Telegram (finance.js
+// searchByUserFromRows): BUKAN substring mentah — kata kunci harus
+// mengawali sebuah kata (atau, untuk frasa multi-kata, muncul dengan
+// batas kata di kedua ujung). Jadi "emas" TIDAK cocok dengan
+// "pemasukan", tapi "kop" tetap menemukan "koperasi".
+// Case-insensitive. Dicocokkan di keterangan ATAU kategori, di SEMUA
+// baris (semua bulan, semua user; tanpa cutoff November — ini alat
+// cari, bukan hitungan kumulatif).
+// Ranking relevansi (terbaru dulu bila seri):
+//   (a) frasa utuh q muncul di keterangan — untuk satu kata, kata
+//       utuh ("emas" di "Beli emas") di atas awalan kata saja
+//       ("kop" di "koperasi");
+//   (b) semua kata q cocok sebagai awalan kata di keterangan
+//       (hanya relevan untuk frasa multi-kata);
+//   (c) sebagian kata q cocok di keterangan;
+//   (d) hanya cocok di kategori.
+// Dibatasi 50 teratas; `total` = jumlah cocok sebelum batas.
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Sama seperti matchesText bot: frasa -> batas kata di kedua ujung;
+// satu kata -> ada kata yang diawali kw.
+function matchText(text, kw) {
+  const t = String(text || '').toLowerCase();
+  if (!kw) return false;
+  if (kw.includes(' ')) {
+    return new RegExp('\\b' + escapeRegExp(kw) + '\\b').test(t);
+  }
+  return t.split(/[^a-z0-9]+/).some((w) => w.startsWith(kw));
+}
+
+function searchTransactions(values, codeMap, keyword, limit = 50) {
+  const kw = String(keyword || '').toLowerCase().trim();
+  if (!kw) return { total: 0, results: [] };
+  const words = kw.split(/\s+/);
+  const scored = [];
+  for (let i = 1; i < values.length; i++) {
+    const v = values[i];
+    if (!v || v.length < 7) continue;
+    const dt = parseSheetDate(v[0]);
+    if (!dt) continue;
+    const desc = v[6] || '';
+    const cat = v[4] || '';
+    let rank = -1;
+    if (matchText(desc, kw)) {
+      if (kw.includes(' ')) rank = 0;
+      else {
+        rank = new RegExp('\\b' + escapeRegExp(kw) + '\\b')
+          .test(desc.toLowerCase()) ? 0 : 1;
+      }
+    } else if (!kw.includes(' ') ? false : words.every((w) => matchText(desc, w))) {
+      rank = 1;
+    } else if (!kw.includes(' ') ? false : words.some((w) => matchText(desc, w))) {
+      rank = 2;
+    } else if (matchText(cat, kw)) {
+      rank = 3;
+    }
+    if (rank < 0) continue;
+    const amount = Number(String(v[5] || '').replace(/[^\d-]/g, '')) || 0;
+    const date = fmtDateKey(dt.y, dt.m, dt.d);
+    scored.push({
+      rank, date, rowIndex: i + 1,
+      result: {
+        date,
+        code: codeMap[String(v[7] || '')] || '?',
+        desc,
+        cat,
+        type: v[3] || 'Pengeluaran',
+        amount,
+      },
+    });
+  }
+  scored.sort((a, b) => (a.rank - b.rank)
+    || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)
+    || (b.rowIndex - a.rowIndex));
+  return { total: scored.length, results: scored.slice(0, limit).map((s) => s.result) };
 }
 
 // Harga emas spot (sama persis dengan Worker, termasuk urutan fallback
@@ -502,6 +585,10 @@ export default async function handler(req, res) {
   }
   let codeMap = {};
   try { codeMap = JSON.parse(env.CODE_MAP || '{}'); } catch { codeMap = {}; }
+  // Pencarian transaksi (Boss 2026-12-01): body.q non-kosong
+  // mengembalikan hasil pencarian saja — tanpa hitung dashboard
+  // dan tanpa harga emas (tidak dibutuhkan di sini).
+  const q = typeof body.q === 'string' ? body.q.trim().slice(0, 100) : '';
   try {
     const token = await getAccessToken(env);
     const sheetRes = await fetch(
@@ -510,6 +597,11 @@ export default async function handler(req, res) {
       { headers: { Authorization: 'Bearer ' + token } });
     if (!sheetRes.ok) throw new Error('sheets_read_failed');
     const data = await sheetRes.json();
+    if (q) {
+      const found = searchTransactions(data.values || [], codeMap, q);
+      sendJson(res, { ok: true, search: { keyword: q, total: found.total, results: found.results } }, 200);
+      return;
+    }
     const out = computeDashboard(data.values || [], year, month, codeMap, period);
     const gp = await fetchGoldPrice(env);
     if (gp) {
